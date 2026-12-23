@@ -1,3 +1,4 @@
+
 package com.example.pavantraders
 
 import android.os.Bundle
@@ -151,7 +152,9 @@ fun AuthenticationGate() {
             PavanApp(
                 sessionManager = sessionManager,
                 repository = repository,
+                context = context,
                 onLogout = {
+                    FirebaseSyncScheduler.stopSync(context)
                     sessionManager.logout()
                     loggedIn = false
                     showThankYou = true
@@ -172,6 +175,7 @@ data class DashboardItem(
 fun PavanApp(
     sessionManager: SessionManager,
     repository: AuthRepository,
+    context: android.content.Context,
     onLogout: () -> Unit
 ) {
 
@@ -459,8 +463,6 @@ fun PavanDashboard(
         AppDatabase.getDatabase(context)
     }
 
-    // LIVE DATABASE DATA
-
     val purchases by database.purchaseDao()
         .getAllPurchases()
         .collectAsState(initial = emptyList())
@@ -493,8 +495,6 @@ fun PavanDashboard(
         .getAllStock()
         .collectAsState(initial = emptyList())
 
-    // TODAY'S DATE RANGE
-
     val todayRange = remember {
 
         val calendar = Calendar.getInstance()
@@ -513,8 +513,6 @@ fun PavanDashboard(
         start..end
     }
 
-    // TODAY'S PURCHASE TOTAL
-
     val todayPurchaseTotal = purchases
         .filter {
             it.purchaseDate in todayRange
@@ -522,8 +520,6 @@ fun PavanDashboard(
         .sumOf {
             it.totalAmount
         }
-
-    // TODAY'S SALES TOTAL
 
     val todaySalesTotal = sales
         .filter {
@@ -533,8 +529,6 @@ fun PavanDashboard(
             it.totalAmount
         }
 
-    // CUSTOMER OUTSTANDING BALANCE
-
     val customerDue = customerSummaries
         .filter {
             it.outstandingBalance > 0.0
@@ -543,8 +537,6 @@ fun PavanDashboard(
             it.outstandingBalance
         }
 
-    // SUPPLIER PENDING BALANCE
-
     val supplierDue = supplierSummaries
         .filter {
             it.outstandingBalance > 0.0
@@ -552,8 +544,6 @@ fun PavanDashboard(
         .sumOf {
             it.outstandingBalance
         }
-
-    // CURRENT ESTIMATED STOCK VALUE
 
     val stockMap = remember(stocks) {
         stocks.associateBy {
@@ -638,8 +628,6 @@ fun PavanDashboard(
     } else {
         "Not Available"
     }
-
-    // TODAY'S CASH MOVEMENT
 
     val purchasePaidToday = ledgerEntries
         .filter {
@@ -812,8 +800,6 @@ fun PavanDashboard(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // FIRST ROW
-
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -836,8 +822,6 @@ fun PavanDashboard(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // SECOND ROW
-
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -859,8 +843,6 @@ fun PavanDashboard(
         }
 
         Spacer(modifier = Modifier.height(10.dp))
-
-        // THIRD ROW
 
         Row(
             modifier = Modifier.fillMaxWidth(),

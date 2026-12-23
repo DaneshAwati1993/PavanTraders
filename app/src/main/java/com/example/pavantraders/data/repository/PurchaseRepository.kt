@@ -39,7 +39,6 @@ class PurchaseRepository(
     suspend fun getPurchase(id: Long): Purchase? =
         purchaseDao.getPurchaseById(id)
 
-    // CREATE PURCHASE
     suspend fun addPurchase(purchase: Purchase): Long {
 
         validatePurchase(purchase)
@@ -54,7 +53,6 @@ class PurchaseRepository(
         )
     }
 
-    // UPDATE PURCHASE WITH STOCK CORRECTION
     suspend fun updatePurchase(purchase: Purchase) {
 
         require(purchase.id > 0) {
@@ -70,6 +68,17 @@ class PurchaseRepository(
 
         purchaseDao.updatePurchaseWithStock(
             preparedPurchase
+        )
+    }
+
+    suspend fun deletePurchase(purchaseId: Long): Boolean {
+
+        require(purchaseId > 0) {
+            "Invalid purchase record."
+        }
+
+        return purchaseDao.deletePurchaseWithStock(
+            purchaseId
         )
     }
 

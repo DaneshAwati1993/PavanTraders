@@ -39,7 +39,6 @@ class SaleRepository(
     suspend fun getSoldWeight(productId: Long): Double =
         saleDao.getSoldWeight(productId)
 
-    // Calculate sale amount according to selected rate unit.
     fun calculateTotalAmount(
         quantity: Double,
         totalWeightKg: Double,
@@ -61,18 +60,15 @@ class SaleRepository(
         return billableUnits * saleRate
     }
 
-    // CREATE SALE
-    // Sale and stock deduction happen in one transaction.
     suspend fun addSale(sale: Sale): Long {
 
         val preparedSale = prepareSale(sale)
 
-        return saleDao.insertSaleWithStock(preparedSale)
+        return saleDao.insertSaleWithStock(
+            preparedSale
+        )
     }
 
-    // EDIT SALE
-    // Original stock is restored and revised stock deducted
-    // inside one database transaction.
     suspend fun updateSale(sale: Sale) {
 
         require(sale.id > 0) {
@@ -81,10 +77,22 @@ class SaleRepository(
 
         val preparedSale = prepareSale(sale)
 
-        saleDao.updateSaleWithStock(preparedSale)
+        saleDao.updateSaleWithStock(
+            preparedSale
+        )
     }
 
-    // VALIDATE AND PREPARE SALE
+    suspend fun deleteSale(saleId: Long): Boolean {
+
+        require(saleId > 0) {
+            "Invalid sale record."
+        }
+
+        return saleDao.deleteSaleWithStock(
+            saleId
+        )
+    }
+
     private fun prepareSale(sale: Sale): Sale {
 
         require(sale.customerId > 0) {
@@ -120,7 +128,7 @@ class SaleRepository(
                 "TON"
             )
         ) {
-            "Invalid rate unit."
+            "Invalid rate unit"
         }
 
         require(

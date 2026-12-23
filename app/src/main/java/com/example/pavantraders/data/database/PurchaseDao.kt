@@ -13,6 +13,9 @@ interface PurchaseDao {
     @Update
     suspend fun updatePurchase(purchase: Purchase)
 
+    @Query("DELETE FROM purchases WHERE id = :purchaseId")
+    suspend fun deletePurchaseRecord(purchaseId: Long): Int
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertStockMovement(
         movement: StockMovement
@@ -29,6 +32,14 @@ interface PurchaseDao {
     )
 
     @Query("""
+        DELETE FROM customer_ledger_entries
+        WHERE id = :entryId
+    """)
+    suspend fun deleteSupplierLedgerEntry(
+        entryId: Long
+    ): Int
+
+    @Query("""
         SELECT * FROM customer_ledger_entries
         WHERE transactionType = 'PURCHASE'
         AND referenceId = :purchaseId
@@ -43,7 +54,9 @@ interface PurchaseDao {
         WHERE id = :purchaseId
         LIMIT 1
     """)
-    suspend fun getPurchaseForEdit(purchaseId: Long): Purchase?
+    suspend fun getPurchaseForEdit(
+        purchaseId: Long
+    ): Purchase?
 
     @Query("""
         INSERT OR REPLACE INTO sync_outbox (
@@ -64,6 +77,29 @@ interface PurchaseDao {
         )
     """)
     suspend fun enqueuePurchaseSync(
+        purchaseNumber: String,
+        queuedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("""
+        INSERT OR REPLACE INTO sync_outbox (
+            entityType,
+            entityId,
+            operation,
+            queuedAt,
+            attemptCount,
+            lastError
+        )
+        VALUES (
+            'PURCHASE',
+            :purchaseNumber,
+            'DELETE',
+            :queuedAt,
+            0,
+            ''
+        )
+    """)
+    suspend fun enqueuePurchaseDelete(
         purchaseNumber: String,
         queuedAt: Long = System.currentTimeMillis()
     )
@@ -300,6 +336,74 @@ interface PurchaseDao {
             purchaseNumber = updatedPurchase.purchaseNumber,
             queuedAt = currentTime
         )
+    }
+
+    @Transaction
+    suspend fun deletePurchaseWithStock(
+        purchaseId: Long
+    ): Boolean {
+
+        require(purchaseId > 0) {
+            "Invalid purchase record."
+        }
+
+        val purchase = getPurchaseForEdit(purchaseId)
+            ?: throw IllegalStateException(
+                "Purchase record not found."
+            )
+
+        val currentTime = System.currentTimeMillis()
+
+        // Reverse the original purchase stock.
+        // Deletion is rejected if that stock has already been consumed.
+        val stockUpdated = applyStockDelta(
+            productId = purchase.productId,
+            quantityDelta = -purchase.quantity,
+            weightDeltaKg = -purchase.totalWeightKg,
+            updatedAt = currentTime
+        )
+
+        check(stockUpdated == 1) {
+            "Cannot delete this purchase because the stock has already been consumed or the stock record is missing."
+        }
+
+        // Keep a permanent audit movement for the reversal.
+        insertStockMovement(
+            StockMovement(
+                productId = purchase.productId,
+                referenceType = "PURCHASE_DELETE",
+                referenceId = purchase.id,
+                referenceNumber =
+                    "${purchase.purchaseNumber}-DELETE-$currentTime",
+                quantityDelta = -purchase.quantity,
+                weightDeltaKg = -purchase.totalWeightKg,
+                notes = "Purchase deleted; original stock reversed",
+                createdAt = currentTime
+            )
+        )
+
+        // Remove only the ledger entry linked to this purchase.
+        val ledgerEntry =
+            getPurchaseLedgerEntry(purchase.id)
+
+        if (ledgerEntry != null) {
+            deleteSupplierLedgerEntry(ledgerEntry.id)
+        }
+
+        val deletedRows =
+            deletePurchaseRecord(purchase.id)
+
+        check(deletedRows == 1) {
+            "Purchase could not be deleted."
+        }
+
+        // Queue cloud tombstone in the same Room transaction.
+        enqueuePurchaseDelete(
+            purchaseNumber = purchase.purchaseNumber,
+            queuedAt = currentTime
+        )
+
+        return true
     }
 
     @Query("""

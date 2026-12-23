@@ -23,6 +23,13 @@ interface CashFlowDao {
     suspend fun deleteEntryRecord(entry: CashFlowEntry)
 
     @Query("""
+        SELECT * FROM cash_flow_entries
+        WHERE id = :entryId
+        LIMIT 1
+    """)
+    suspend fun getEntryById(entryId: Long): CashFlowEntry?
+
+    @Query("""
         INSERT OR REPLACE INTO sync_outbox (
             entityType,
             entityId,
@@ -59,6 +66,7 @@ interface CashFlowDao {
 
     @Transaction
     suspend fun insertEntry(entry: CashFlowEntry): Long {
+
         val insertedId = insertEntryRecord(entry)
 
         enqueueCashFlowSync(
@@ -72,24 +80,55 @@ interface CashFlowDao {
 
     @Transaction
     suspend fun updateEntry(entry: CashFlowEntry) {
+
+        require(entry.id > 0) {
+            "Invalid cash flow transaction."
+        }
+
+        val existingEntry = getEntryById(entry.id)
+            ?: throw IllegalStateException(
+                "Cash flow transaction not found."
+            )
+
+        val oldSyncId = cashFlowSyncId(existingEntry)
+        val newSyncId = cashFlowSyncId(entry)
+        val currentTime = System.currentTimeMillis()
+
+        // Remove the previous cloud identity if its fields changed.
+        if (oldSyncId != newSyncId) {
+
+            enqueueCashFlowSync(
+                entityId = oldSyncId,
+                operation = "DELETE",
+                queuedAt = currentTime
+            )
+        }
+
         updateEntryRecord(entry)
 
+        // Upload the latest transaction.
         enqueueCashFlowSync(
-            entityId = cashFlowSyncId(entry),
+            entityId = newSyncId,
             operation = "UPSERT",
-            queuedAt = System.currentTimeMillis()
+            queuedAt = currentTime
         )
     }
 
     @Transaction
     suspend fun deleteEntry(entry: CashFlowEntry) {
+
+        val existingEntry = getEntryById(entry.id)
+            ?: throw IllegalStateException(
+                "Cash flow transaction not found."
+            )
+
         enqueueCashFlowSync(
-            entityId = cashFlowSyncId(entry),
+            entityId = cashFlowSyncId(existingEntry),
             operation = "DELETE",
             queuedAt = System.currentTimeMillis()
         )
 
-        deleteEntryRecord(entry)
+        deleteEntryRecord(existingEntry)
     }
 
     @Query("""

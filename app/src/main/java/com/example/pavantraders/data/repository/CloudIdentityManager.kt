@@ -25,26 +25,37 @@ class CloudIdentityManager {
         FirebaseFirestore.getInstance()
 
     companion object {
+
         private const val AUTH_DOMAIN =
             "pavan-traders-f4bf4.firebaseapp.com"
 
         const val BUSINESS_ID =
             "pavan-traders-vijayapur"
 
-        private fun generateOwnerEmail(userId: String): String {
+        private fun generateHash(userId: String): String {
             val cleanUserId =
                 userId.trim().lowercase(Locale.US)
 
             val digest = MessageDigest.getInstance("SHA-256")
                 .digest(cleanUserId.toByteArray())
 
-            val hash = digest.joinToString("") {
+            return digest.joinToString("") {
                 "%02x".format(it.toInt() and 0xff)
             }
+        }
 
-            return "owner-$hash@$AUTH_DOMAIN"
+        private fun generateOwnerEmail(userId: String): String {
+            return "owner-${generateHash(userId)}@$AUTH_DOMAIN"
+        }
+
+        fun generateEmployeeEmail(userId: String): String {
+            return "employee-${generateHash(userId)}@$AUTH_DOMAIN"
         }
     }
+
+    // ------------------------------------------------
+    // OWNER IDENTITY
+    // ------------------------------------------------
 
     suspend fun linkOwnerIdentity(
         userId: String,
@@ -101,13 +112,6 @@ class CloudIdentityManager {
         }
     }
 
-    /**
-     * Signs in only to an EXISTING Firebase owner account.
-     *
-     * It does not create new Firebase accounts during login.
-     * The signed-in UID must have an active owner membership
-     * in this business.
-     */
     suspend fun signInOwner(
         userId: String,
         password: String
@@ -150,13 +154,116 @@ class CloudIdentityManager {
         }
     }
 
+    // ------------------------------------------------
+    // EMPLOYEE IDENTITY
+    // ------------------------------------------------
+
     /**
-     * Verifies that this Firebase UID belongs to the
-     * configured business and has an active owner role.
+     * Employee login uses a separate deterministic email.
+     *
+     * The Firebase account must already exist and must have
+     * an active employee membership in this business.
      */
-    suspend fun verifyBusinessMembership(
-        uid: String
+    suspend fun signInEmployee(
+        userId: String,
+        password: String
+    ): Result<CloudIdentity> {
+        return try {
+            require(userId.isNotBlank()) {
+                "Employee User ID is required."
+            }
+
+            require(password.isNotBlank()) {
+                "Employee password is required."
+            }
+
+            val employeeEmail =
+                generateEmployeeEmail(userId)
+
+            val user = auth.signInWithEmailAndPassword(
+                employeeEmail,
+                password
+            ).awaitResult().user
+                ?: throw IllegalStateException(
+                    "Employee cloud login failed."
+                )
+
+            try {
+                verifyEmployeeMembership(
+                    uid = user.uid,
+                    userId = userId
+                )
+            } catch (e: Exception) {
+                auth.signOut()
+                throw e
+            }
+
+            Result.success(
+                CloudIdentity(
+                    uid = user.uid,
+                    email = employeeEmail
+                )
+            )
+
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun verifyEmployeeMembership(
+        uid: String,
+        userId: String
     ) {
+        require(uid.isNotBlank()) {
+            "Firebase user ID is missing."
+        }
+
+        val membership = firestore
+            .collection("businesses")
+            .document(BUSINESS_ID)
+            .collection("members")
+            .document(uid)
+            .get()
+            .awaitResult()
+
+        if (!membership.exists()) {
+            throw SecurityException(
+                "This employee is not authorised for PAVAN TRADER'S."
+            )
+        }
+
+        if (membership.getBoolean("active") != true) {
+            throw SecurityException(
+                "Your employee account is inactive."
+            )
+        }
+
+        if (membership.getString("role") != "employee") {
+            throw SecurityException(
+                "This Firebase account is not registered as an employee."
+            )
+        }
+
+        val registeredUserId =
+            membership.getString("userId")
+
+        if (
+            !registeredUserId.equals(
+                userId.trim(),
+                ignoreCase = true
+            )
+        ) {
+            throw SecurityException(
+                "Employee identity does not match the registered User ID."
+            )
+        }
+    }
+
+    // ------------------------------------------------
+    // BUSINESS MEMBERSHIP
+    // ------------------------------------------------
+
+    suspend fun verifyBusinessMembership(uid: String) {
         require(uid.isNotBlank()) {
             "Firebase user ID is missing."
         }
@@ -181,14 +288,16 @@ class CloudIdentityManager {
             )
         }
 
-        val role = membership.getString("role")
-
-        if (role != "owner") {
+        if (membership.getString("role") != "owner") {
             throw SecurityException(
                 "Only the authorised owner account can use this login."
             )
         }
     }
+
+    // ------------------------------------------------
+    // SESSION
+    // ------------------------------------------------
 
     fun getCurrentUid(): String? {
         return auth.currentUser?.uid
@@ -201,6 +310,10 @@ class CloudIdentityManager {
     fun signOut() {
         auth.signOut()
     }
+
+    // ------------------------------------------------
+    // FIREBASE TASK AWAIT
+    // ------------------------------------------------
 
     private suspend fun <T> Task<T>.awaitResult(): T =
         suspendCancellableCoroutine { continuation ->

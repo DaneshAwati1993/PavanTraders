@@ -66,6 +66,8 @@ fun SalesManagementScreen(
     var editingSale by remember { mutableStateOf<Sale?>(null) }
     var isSaving by remember { mutableStateOf(false) }
 
+    var deletingSale by remember { mutableStateOf<Sale?>(null) }
+
     var previewSale by remember { mutableStateOf<Sale?>(null) }
     var previewIsDuplicate by remember { mutableStateOf(false) }
     var invoiceBusy by remember { mutableStateOf(false) }
@@ -389,6 +391,19 @@ fun SalesManagementScreen(
                                         }
                                         .padding(top = 5.dp)
                                 )
+
+                                TextButton(
+                                    enabled = !isSaving && !invoiceBusy,
+                                    onClick = {
+                                        deletingSale = sale
+                                    },
+                                    modifier = Modifier.align(Alignment.End)
+                                ) {
+                                    Text(
+                                        "DELETE SALE",
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
                             }
                         }
                     }
@@ -443,6 +458,69 @@ fun SalesManagementScreen(
                             isSaving = false
                         }
                     }
+                }
+            }
+        )
+    }
+
+    deletingSale?.let { saleToDelete ->
+        AlertDialog(
+            onDismissRequest = {
+                if (!isSaving) deletingSale = null
+            },
+            title = {
+                Text("Delete Sale?")
+            },
+            text = {
+                Text(
+                    "Delete sale ${saleToDelete.saleNumber}? The sold stock will be restored, " +
+                            "the linked customer ledger entry will be removed, and the deletion will sync to Firebase."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isSaving,
+                    onClick = {
+                        if (!isSaving) {
+                            scope.launch {
+                                isSaving = true
+                                try {
+                                    repository.deleteSale(saleToDelete.id)
+                                    deletingSale = null
+                                    snackbarHostState.showSnackbar(
+                                        "Sale deleted. Stock and customer ledger were adjusted."
+                                    )
+                                } catch (e: Exception) {
+                                    deletingSale = null
+                                    snackbarHostState.showSnackbar(
+                                        e.message ?: "Unable to delete sale."
+                                    )
+                                } finally {
+                                    isSaving = false
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text(
+                            "DELETE",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isSaving,
+                    onClick = { deletingSale = null }
+                ) {
+                    Text("CANCEL")
                 }
             }
         )

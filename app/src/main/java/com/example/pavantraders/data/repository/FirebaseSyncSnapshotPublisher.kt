@@ -1,3 +1,4 @@
+
 package com.example.pavantraders.data.repository
 
 import android.util.Base64
@@ -14,26 +15,8 @@ class FirebaseSyncSnapshotPublisher(
     suspend fun publishBootstrapRecords(
         pending: List<SyncOutboxEntry>
     ) {
-        val productsToPublish = pending
-            .filter {
-                it.entityType == "PRODUCT" &&
-                        it.operation != "DELETE"
-            }
-            .map { it.entityId }
-            .toSet()
-
-        val partiesToPublish = pending
-            .filter {
-                it.entityType == "PARTY" &&
-                        it.operation != "DELETE"
-            }
-            .map { it.entityId }
-            .toSet()
-
-        if (
-            productsToPublish.isEmpty() &&
-            partiesToPublish.isEmpty()
-        ) return
+        // Publish all opening records. Firestore document IDs are
+        // stable, so repeating this operation does not create duplicates.
 
         val products =
             database.productDao().getAllProducts().first()
@@ -49,85 +32,75 @@ class FirebaseSyncSnapshotPublisher(
             it.id to it.partyCode
         }
 
-        // Product creation generates an OPENING movement.
-        if (productsToPublish.isNotEmpty()) {
+        // Publish every opening stock movement.
+        val movements =
+            database.stockDao().getAllStockMovements().first()
 
-            val movements =
-                database.stockDao().getAllStockMovements().first()
+        movements.filter { movement ->
+            movement.referenceType == "OPENING"
+        }.forEach { movement ->
 
-            movements.filter { movement ->
-                movement.referenceType == "OPENING" &&
-                        productCodes[movement.productId]
-                            ?.let { it in productsToPublish } == true
-            }.forEach { movement ->
+            val productCode =
+                productCodes[movement.productId]
+                    ?: return@forEach
 
-                val productCode =
-                    productCodes[movement.productId]
-                        ?: return@forEach
-
-                upload(
-                    "stock_movements",
-                    stableId(
-                        "${movement.referenceType}-${movement.referenceNumber}"
-                    ),
-                    mapOf(
-                        "productCode" to productCode,
-                        "referenceType" to movement.referenceType,
-                        "referenceNumber" to movement.referenceNumber,
-                        "quantityDelta" to movement.quantityDelta,
-                        "weightDeltaKg" to movement.weightDeltaKg,
-                        "notes" to movement.notes,
-                        "createdAt" to movement.createdAt,
-                        "isDeleted" to false
-                    )
+            upload(
+                "stock_movements",
+                stableId(
+                    "${movement.referenceType}-${movement.referenceNumber}"
+                ),
+                mapOf(
+                    "productCode" to productCode,
+                    "referenceType" to movement.referenceType,
+                    "referenceNumber" to movement.referenceNumber,
+                    "quantityDelta" to movement.quantityDelta,
+                    "weightDeltaKg" to movement.weightDeltaKg,
+                    "notes" to movement.notes,
+                    "createdAt" to movement.createdAt,
+                    "isDeleted" to false
                 )
-            }
+            )
         }
 
-        // Party creation can generate an OPENING ledger entry.
-        if (partiesToPublish.isNotEmpty()) {
+        // Publish every opening ledger entry.
+        val entries =
+            database.customerLedgerDao()
+                .getAllLedgerEntries()
+                .first()
 
-            val entries =
-                database.customerLedgerDao()
-                    .getAllLedgerEntries()
-                    .first()
+        entries.filter { entry ->
+            entry.transactionType == "OPENING"
+        }.forEach { entry ->
 
-            entries.filter { entry ->
-                entry.transactionType == "OPENING" &&
-                        partyCodes[entry.customerId]
-                            ?.let { it in partiesToPublish } == true
-            }.forEach { entry ->
+            val partyCode =
+                partyCodes[entry.customerId]
+                    ?: return@forEach
 
-                val partyCode =
-                    partyCodes[entry.customerId]
-                        ?: return@forEach
+            val syncId = listOf(
+                entry.transactionType,
+                entry.referenceNumber.ifBlank {
+                    "NO-REFERENCE"
+                },
+                entry.createdAt.toString()
+            ).joinToString("-")
 
-                val syncId = listOf(
-                    entry.transactionType,
-                    entry.referenceNumber.ifBlank {
-                        "NO-REFERENCE"
-                    },
-                    entry.createdAt.toString()
-                ).joinToString("-")
-
-                upload(
-                    "ledger_entries",
-                    stableId(syncId),
-                    mapOf(
-                        "partyCode" to partyCode,
-                        "customerName" to entry.customerName,
-                        "transactionType" to entry.transactionType,
-                        "referenceNumber" to entry.referenceNumber,
-                        "debitAmount" to entry.debitAmount,
-                        "creditAmount" to entry.creditAmount,
-                        "paymentMode" to entry.paymentMode,
-                        "notes" to entry.notes,
-                        "transactionDate" to entry.transactionDate,
-                        "createdAt" to entry.createdAt,
-                        "isDeleted" to false
-                    )
+            upload(
+                "ledger_entries",
+                stableId(syncId),
+                mapOf(
+                    "partyCode" to partyCode,
+                    "customerName" to entry.customerName,
+                    "transactionType" to entry.transactionType,
+                    "referenceNumber" to entry.referenceNumber,
+                    "debitAmount" to entry.debitAmount,
+                    "creditAmount" to entry.creditAmount,
+                    "paymentMode" to entry.paymentMode,
+                    "notes" to entry.notes,
+                    "transactionDate" to entry.transactionDate,
+                    "createdAt" to entry.createdAt,
+                    "isDeleted" to false
                 )
-            }
+            )
         }
     }
 
@@ -156,13 +129,16 @@ class FirebaseSyncSnapshotPublisher(
             if (data["isDeleted"] == true) return@forEach
 
             val productCode =
-                data["productCode"] as? String ?: return@forEach
+                data["productCode"] as? String
+                    ?: return@forEach
 
             val quantity =
-                (data["quantityDelta"] as? Number)?.toDouble() ?: 0.0
+                (data["quantityDelta"] as? Number)
+                    ?.toDouble() ?: 0.0
 
             val weight =
-                (data["weightDeltaKg"] as? Number)?.toDouble() ?: 0.0
+                (data["weightDeltaKg"] as? Number)
+                    ?.toDouble() ?: 0.0
 
             val previous =
                 totals[productCode] ?: (0.0 to 0.0)

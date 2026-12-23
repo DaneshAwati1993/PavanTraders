@@ -90,6 +90,10 @@ fun PurchaseManagementScreen(
     var successMessage by remember { mutableStateOf("") }
     var isSaving by remember { mutableStateOf(false) }
 
+    var deletingPurchase by remember {
+        mutableStateOf<Purchase?>(null)
+    }
+
     val qtyValue = quantity.toDoubleOrNull() ?: 0.0
     val weightValue = weightPerUnit.toDoubleOrNull() ?: 0.0
     val rateValue = purchaseRate.toDoubleOrNull() ?: 0.0
@@ -348,10 +352,28 @@ fun PurchaseManagementScreen(
                                 style = MaterialTheme.typography.bodySmall
                             )
 
-                            Text(
-                                "Tap this entry to edit",
-                                style = MaterialTheme.typography.labelSmall
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "Tap this entry to edit",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+
+                                TextButton(
+                                    enabled = !isSaving,
+                                    onClick = {
+                                        deletingPurchase = purchase
+                                    }
+                                ) {
+                                    Text(
+                                        "DELETE",
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -647,7 +669,6 @@ fun PurchaseManagementScreen(
                                     notes = notes
                                 )
 
-                                // Prevent duplicate submissions.
                                 if (!isSaving) {
 
                                     scope.launch {
@@ -861,6 +882,100 @@ fun PurchaseManagementScreen(
                     }
                 ) {
                     Text("CLOSE")
+                }
+            }
+        )
+    }
+
+    // PURCHASE DELETE CONFIRMATION
+
+    deletingPurchase?.let { purchaseToDelete ->
+
+        AlertDialog(
+            onDismissRequest = {
+                if (!isSaving) {
+                    deletingPurchase = null
+                }
+            },
+
+            title = {
+                Text("Delete Purchase?")
+            },
+
+            text = {
+                Text(
+                    "Delete purchase ${purchaseToDelete.purchaseNumber}? " +
+                            "The linked supplier ledger entry will be removed and stock will be reversed. " +
+                            "If that stock has already been used, deletion will be blocked to protect inventory."
+                )
+            },
+
+            confirmButton = {
+
+                TextButton(
+                    enabled = !isSaving,
+                    onClick = {
+
+                        if (!isSaving) {
+
+                            scope.launch {
+
+                                isSaving = true
+
+                                try {
+
+                                    purchaseRepository.deletePurchase(
+                                        purchaseToDelete.id
+                                    )
+
+                                    deletingPurchase = null
+
+                                    successMessage =
+                                        "Purchase deleted. Stock and supplier ledger were adjusted."
+
+                                } catch (e: Exception) {
+
+                                    deletingPurchase = null
+
+                                    errorMessage =
+                                        e.message
+                                            ?: "Unable to delete purchase."
+
+                                } finally {
+
+                                    isSaving = false
+                                }
+                            }
+                        }
+                    }
+                ) {
+
+                    if (isSaving) {
+
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+
+                    } else {
+
+                        Text(
+                            "DELETE",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+
+            dismissButton = {
+
+                TextButton(
+                    enabled = !isSaving,
+                    onClick = {
+                        deletingPurchase = null
+                    }
+                ) {
+                    Text("CANCEL")
                 }
             }
         )

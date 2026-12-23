@@ -13,6 +13,9 @@ interface SaleDao {
     @Update
     suspend fun updateSale(sale: Sale)
 
+    @Query("DELETE FROM sales WHERE id = :saleId")
+    suspend fun deleteSaleRecord(saleId: Long): Int
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertStockMovement(movement: StockMovement): Long
 
@@ -27,12 +30,22 @@ interface SaleDao {
     )
 
     @Query("""
+        DELETE FROM customer_ledger_entries
+        WHERE id = :entryId
+    """)
+    suspend fun deleteCustomerLedgerEntry(
+        entryId: Long
+    ): Int
+
+    @Query("""
         SELECT * FROM customer_ledger_entries
         WHERE transactionType = 'SALE'
         AND referenceId = :saleId
         LIMIT 1
     """)
-    suspend fun getSaleLedgerEntry(saleId: Long): CustomerLedgerEntry?
+    suspend fun getSaleLedgerEntry(
+        saleId: Long
+    ): CustomerLedgerEntry?
 
     @Query("""
         SELECT * FROM products
@@ -74,6 +87,29 @@ interface SaleDao {
         )
     """)
     suspend fun enqueueSaleSync(
+        saleNumber: String,
+        queuedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("""
+        INSERT OR REPLACE INTO sync_outbox (
+            entityType,
+            entityId,
+            operation,
+            queuedAt,
+            attemptCount,
+            lastError
+        )
+        VALUES (
+            'SALE',
+            :saleNumber,
+            'DELETE',
+            :queuedAt,
+            0,
+            ''
+        )
+    """)
+    suspend fun enqueueSaleDelete(
         saleNumber: String,
         queuedAt: Long = System.currentTimeMillis()
     )
@@ -340,6 +376,73 @@ interface SaleDao {
             saleNumber = updatedSale.saleNumber,
             queuedAt = currentTime
         )
+    }
+
+    @Transaction
+    suspend fun deleteSaleWithStock(
+        saleId: Long
+    ): Boolean {
+
+        require(saleId > 0) {
+            "Invalid sale record."
+        }
+
+        val sale = getSaleForEdit(saleId)
+            ?: throw IllegalStateException(
+                "Sale record not found."
+            )
+
+        val currentTime = System.currentTimeMillis()
+
+        // Restore the quantity and weight deducted by this sale.
+        val restoredRows = restoreStockForEdit(
+            productId = sale.productId,
+            quantity = sale.quantity,
+            weightKg = sale.totalWeightKg,
+            updatedAt = currentTime
+        )
+
+        check(restoredRows == 1) {
+            "Unable to restore stock for this sale."
+        }
+
+        // Keep an audit record of the stock reversal.
+        insertStockMovement(
+            StockMovement(
+                productId = sale.productId,
+                referenceType = "SALE_DELETE",
+                referenceId = sale.id,
+                referenceNumber =
+                    "${sale.saleNumber}-DELETE-$currentTime",
+                quantityDelta = sale.quantity,
+                weightDeltaKg = sale.totalWeightKg,
+                notes = "Sale deleted; sold stock restored",
+                createdAt = currentTime
+            )
+        )
+
+        // Remove only the ledger entry linked to this sale.
+        val ledgerEntry =
+            getSaleLedgerEntry(sale.id)
+
+        if (ledgerEntry != null) {
+            deleteCustomerLedgerEntry(ledgerEntry.id)
+        }
+
+        val deletedRows =
+            deleteSaleRecord(sale.id)
+
+        check(deletedRows == 1) {
+            "Sale could not be deleted."
+        }
+
+        // Queue the Firebase tombstone atomically with local deletion.
+        enqueueSaleDelete(
+            saleNumber = sale.saleNumber,
+            queuedAt = currentTime
+        )
+
+        return true
     }
 
     private fun validateSaleStockValues(sale: Sale) {

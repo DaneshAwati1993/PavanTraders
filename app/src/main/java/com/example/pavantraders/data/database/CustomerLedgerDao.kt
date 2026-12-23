@@ -31,16 +31,25 @@ interface CustomerLedgerDao {
             attemptCount,
             lastError
         )
-        VALUES (
-            'LEDGER',
-            :entityId,
-            'UPSERT',
-            :queuedAt,
-            0,
-            ''
-        )
+        VALUES ('LEDGER', :entityId, 'UPSERT', :queuedAt, 0, '')
     """)
     suspend fun enqueueLedgerSync(
+        entityId: String,
+        queuedAt: Long
+    )
+
+    @Query("""
+        INSERT OR REPLACE INTO sync_outbox (
+            entityType,
+            entityId,
+            operation,
+            queuedAt,
+            attemptCount,
+            lastError
+        )
+        VALUES ('LEDGER', :entityId, 'DELETE', :queuedAt, 0, '')
+    """)
+    suspend fun enqueueLedgerDelete(
         entityId: String,
         queuedAt: Long
     )
@@ -55,14 +64,23 @@ interface CustomerLedgerDao {
         ).joinToString("-")
     }
 
+    private fun requireStandaloneLedgerEntry(
+        entry: CustomerLedgerEntry
+    ) {
+        require(
+            entry.transactionType != "PURCHASE" &&
+                    entry.transactionType != "SALE"
+        ) {
+            "Purchase and sale ledger entries must be changed through their original transaction."
+        }
+    }
+
     @Transaction
     suspend fun insertEntry(
         entry: CustomerLedgerEntry
     ): Long {
         val insertedId = insertEntryRecord(entry)
 
-        // Purchase and sale entries are queued by their parent
-        // transaction so their related records remain consistent.
         if (
             entry.transactionType != "PURCHASE" &&
             entry.transactionType != "SALE"
@@ -80,18 +98,24 @@ interface CustomerLedgerDao {
     suspend fun updateEntry(
         entry: CustomerLedgerEntry
     ) {
+        requireStandaloneLedgerEntry(entry)
+
         updateEntryRecord(entry)
 
-        if (
-            entry.transactionType != "PURCHASE" &&
-            entry.transactionType != "SALE"
-        ) {
-            enqueueLedgerSync(
-                entityId = ledgerSyncId(entry),
-                queuedAt = System.currentTimeMillis()
-            )
-        }
+        enqueueLedgerSync(
+            entityId = ledgerSyncId(entry),
+            queuedAt = System.currentTimeMillis()
+        )
     }
+
+    @Query("""
+        SELECT * FROM customer_ledger_entries
+        WHERE id = :entryId
+        LIMIT 1
+    """)
+    suspend fun getEntryById(
+        entryId: Long
+    ): CustomerLedgerEntry?
 
     @Query("""
         SELECT * FROM customer_ledger_entries
@@ -189,9 +213,25 @@ interface CustomerLedgerDao {
         DELETE FROM customer_ledger_entries
         WHERE id = :entryId
     """)
-    suspend fun deleteEntry(
+    suspend fun deleteEntryRecord(
         entryId: Long
     )
+
+    @Transaction
+    suspend fun deleteEntry(
+        entryId: Long
+    ) {
+        val entry = getEntryById(entryId) ?: return
+
+        requireStandaloneLedgerEntry(entry)
+
+        enqueueLedgerDelete(
+            entityId = ledgerSyncId(entry),
+            queuedAt = System.currentTimeMillis()
+        )
+
+        deleteEntryRecord(entryId)
+    }
 
     @Query("""
         SELECT COUNT(*) FROM customer_ledger_entries
