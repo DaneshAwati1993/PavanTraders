@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "208700737522",
+    "project_id": "pavan-traders-f4bf4",
+    "storage_bucket": "pavan-traders-f4bf4.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:208700737522:android:914bccb334209b45308d6b",
+        "android_client_info": {
+          "package_name": "com.example.pavantraders"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "208700737522-5tt01qs32k8ve0m0d5nppbi777jthrmr.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCFpH4zN_tJlBFFcN4OX8qc4kkvsIU0Jzk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "208700737522-5tt01qs32k8ve0m0d5nppbi777jthrmr.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
